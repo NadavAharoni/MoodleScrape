@@ -126,12 +126,44 @@ def unit_slug_to_en(section_slug):
         return f"unit_{m.group(1)}"
     return "unit_unknown"
 
+
+def download_from_map(map_path, output_dir):
+    with open(map_path, "r", encoding="utf-8") as f:
+        course_map = json.load(f)
+
+    output_dir = Path(output_dir)
+
+    for unit in course_map["units"]:
+        unit_dir = output_dir / unit["directory"]
+        unit_dir.mkdir(exist_ok=True)
+
+        for video in unit["videos"]:
+            target = unit_dir / video["filename"]
+
+            if target.exists():
+                continue
+
+            print(f"Downloading {unit['directory']}/{video['filename']}")
+
+            with requests.get(video["url"], stream=True) as r:
+                r.raise_for_status()
+                with open(target, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=8192):
+                        if chunk:
+                            f.write(chunk)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--course-url", required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--password", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument(
+        "--download",
+        action="store_true",
+        help="Download videos after generating the map file"
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
@@ -187,6 +219,10 @@ def main():
         json.dump(course_map, f, indent=2)
 
     print(f"Wrote map file to: {map_path}")
+
+    # ---- Phase 2 (optional) ----
+    if args.download:
+        download_from_map(map_path, output_dir)
 
 
 if __name__ == "__main__":
