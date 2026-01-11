@@ -1,4 +1,6 @@
 import argparse
+import json
+from pathlib import Path
 import requests
 import re
 from bs4 import BeautifulSoup
@@ -112,22 +114,49 @@ def jercol_id_to_mp4(media_id):
     return f"https://zoodle.macam.ac.il/jercol/files/{media_id}.mp4"
 
 
+import re
+
+def unit_slug_to_en(section_slug):
+    """
+    Converts 'יחידתהוראה_4' → 'unit_4'
+    Falls back to 'unit_unknown' if no number is found.
+    """
+    m = re.search(r"(\d+)", section_slug)
+    if m:
+        return f"unit_{m.group(1)}"
+    return "unit_unknown"
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--course-url", required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--password", required=True)
+    parser.add_argument("--output-dir", required=True)
     args = parser.parse_args()
 
-    session = requests.Session()
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
+    session = requests.Session()
     login(session, args.username, args.password)
 
     course_html = session.get(args.course_url).text
     sections = extract_sections(course_html, args.course_url)
 
+    course_map = {
+        "course_url": args.course_url,
+        "units": []
+    }
+
     for section_name, section_slug, page_links in sections:
-        print(f"\nUnit: {section_slug}")
+        unit_en = unit_slug_to_en(section_slug)
+
+        unit_entry = {
+            "unit_name_he": section_slug,
+            "unit_name_en": unit_en,
+            "directory": unit_en,
+            "videos": []
+        }
 
         video_counter = 1
 
@@ -139,13 +168,25 @@ def main():
             media_ids = extract_media_ids(page_html)
 
             for media_id in media_ids:
-                filename = f"{section_slug}_{video_counter:02d}.mp4"
+                filename = f"{unit_en}_{video_counter:02d}.mp4"
                 url = jercol_id_to_mp4(media_id)
 
-                print(f"  {filename}")
-                print(f"    {url}")
+                unit_entry["videos"].append({
+                    "index": video_counter,
+                    "filename": filename,
+                    "url": url
+                })
 
                 video_counter += 1
+
+        if unit_entry["videos"]:
+            course_map["units"].append(unit_entry)
+
+    map_path = output_dir / "course_map.json"
+    with map_path.open("w", encoding="utf-8") as f:
+        json.dump(course_map, f, indent=2)
+
+    print(f"Wrote map file to: {map_path}")
 
 
 if __name__ == "__main__":
