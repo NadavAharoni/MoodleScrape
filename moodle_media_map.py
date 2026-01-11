@@ -127,11 +127,12 @@ def unit_slug_to_en(section_slug):
     return "unit_unknown"
 
 
-def download_from_map(map_path, output_dir):
+def download_from_map(map_path, output_dir, max_new):
     with open(map_path, "r", encoding="utf-8") as f:
         course_map = json.load(f)
 
     output_dir = Path(output_dir)
+    downloaded = 0
 
     for unit in course_map["units"]:
         unit_dir = output_dir / unit["directory"]
@@ -143,6 +144,10 @@ def download_from_map(map_path, output_dir):
             if target.exists():
                 continue
 
+            if max_new != -1 and downloaded >= max_new:
+                print(f"Download limit reached ({downloaded})")
+                return
+
             print(f"Downloading {unit['directory']}/{video['filename']}")
 
             with requests.get(video["url"], stream=True) as r:
@@ -151,6 +156,10 @@ def download_from_map(map_path, output_dir):
                     for chunk in r.iter_content(chunk_size=8192):
                         if chunk:
                             f.write(chunk)
+
+            downloaded += 1
+
+    print(f"Downloaded {downloaded} new file(s)")
 
 
 def main():
@@ -161,8 +170,10 @@ def main():
     parser.add_argument("--output-dir", required=True)
     parser.add_argument(
         "--download",
-        action="store_true",
-        help="Download videos after generating the map file"
+        nargs="?",
+        const=-1,
+        type=int,
+        help="Download up to N new files (omit N to download all)"
     )
     args = parser.parse_args()
 
@@ -221,8 +232,8 @@ def main():
     print(f"Wrote map file to: {map_path}")
 
     # ---- Phase 2 (optional) ----
-    if args.download:
-        download_from_map(map_path, output_dir)
+    if args.download is not None:
+        download_from_map(map_path, output_dir, max_new=args.download)
 
 
 if __name__ == "__main__":
