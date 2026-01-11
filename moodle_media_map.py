@@ -96,15 +96,20 @@ def extract_sections(course_html, course_url):
 
 def extract_media_ids(page_html):
     soup = BeautifulSoup(page_html, "html.parser")
-    media_ids = set()
+    media_ids = []
 
-    for iframe in soup.select("iframe[src]"):
-        src = iframe["src"]
-        m = MEDIA_RE.search(src)
-        if m:
-            media_ids.add(m.group(1))
+    for iframe in soup.find_all("iframe", src=True):
+        src = iframe["src"].replace("//jercol", "/jercol")
+        parsed = urlparse(src)
+
+        if "/jercol/media/" in parsed.path:
+            media_id = parsed.path.rstrip("/").split("/")[-1]
+            media_ids.append(media_id)
 
     return media_ids
+
+def jercol_id_to_mp4(media_id):
+    return f"https://zoodle.macam.ac.il/jercol/files/{media_id}.mp4"
 
 
 def main():
@@ -115,8 +120,6 @@ def main():
     args = parser.parse_args()
 
     session = requests.Session()
-
-    print(args.username, args.password)
 
     login(session, args.username, args.password)
 
@@ -129,53 +132,20 @@ def main():
         video_counter = 1
 
         for page_url in page_links:
-            print("DEBUG — fetching page:", page_url)
-            r = session.get(page_url)
-            print("DEBUG — final URL:", r.url)
-
-            page_html = r.text
-
-            if "zoodle.macam.ac.il" not in page_html:
-                print("DEBUG — no zoodle link found in raw HTML")
-                continue
-
-            print(f"DEBUG — fetching page: {page_url}")
-
             r = session.get(page_url)
             r.raise_for_status()
             page_html = r.text
 
-            soup = BeautifulSoup(page_html, "html.parser")
+            media_ids = extract_media_ids(page_html)
 
-            print("DEBUG — iframes found:")
-            for iframe in soup.find_all("iframe"):
-                print("   iframe src:", iframe.get("src"))
+            for media_id in media_ids:
+                filename = f"{section_slug}_{video_counter:02d}.mp4"
+                url = jercol_id_to_mp4(media_id)
 
-            print("DEBUG — elements with data-src:")
-            for tag in soup.select("[data-src]"):
-                print("   data-src:", tag.get("data-src"))
+                print(f"  {filename}")
+                print(f"    {url}")
 
-            print("DEBUG — elements with data-video:")
-            for tag in soup.select("[data-video]"):
-                print("   data-video:", tag.get("data-video"))
-
-            print()  # blank line for readability
-
-            # media_ids = extract_media_ids(page_html)
-            # print("DEBUG — media IDs found:", media_ids)
-
-            # for media_id in media_ids:
-            #     mp4_url = (
-            #         f"https://zoodle.macam.ac.il/jercol/files/{media_id}.mp4"
-            #     )
-
-            #     filename = (
-            #         f"{section_slug}_{video_counter:02d}.mp4"
-            #     )
-            #     video_counter += 1
-
-            #     print(f"  - {filename}")
-            #     print(f"    {mp4_url}")
+                video_counter += 1
 
 
 if __name__ == "__main__":
