@@ -227,7 +227,7 @@ def main():
 
     map_path = output_dir / "course_map.json"
     with map_path.open("w", encoding="utf-8") as f:
-        json.dump(course_map, f, indent=2)
+        json.dump(course_map, f, ensure_ascii=False, indent=2)
 
     print(f"Wrote map file to: {map_path}")
 
