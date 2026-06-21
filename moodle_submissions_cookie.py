@@ -106,15 +106,25 @@ def discover_assignments(session, base, course_id):
 # ---------------------------------------------------------------------------
 # Per-assignment: read the grading table
 # ---------------------------------------------------------------------------
+UNKNOWN_STATUSES = set()
+
+
 def classify(status_text):
     t = status_text.strip()
     low = t.lower()
-    if "לא הוגש" in t or "אין הגשה" in t or "no submission" in low:
+    # "no submission (yet)" forms MUST be tested first: "טרם הוגש"
+    # (not yet submitted) and "לא הוגש" both contain the substring
+    # "הוגש", so a bare "הוגש" test would mis-read them as submitted.
+    if ("טרם הוגש" in t or "לא הוגש" in t or "אין הגשה" in t
+            or "no submission" in low or "no attempt" in low
+            or "not submitted" in low):
         return "missing"
     if "טיוטה" in t or "draft" in low:
         return "draft"
-    if "הוגש" in t or "submitted for grading" in low or "submitted" in low:
+    if "הוגש" in t or "נשלח" in t or "submitted" in low:
         return "submitted"
+    if t:
+        UNKNOWN_STATUSES.add(t)  # surfaced at the end so nothing is silently miscounted
     return "other"
 
 
@@ -152,11 +162,17 @@ def parse_grading_page(html, debug_path=None):
             cells = tr.find_all(["td", "th"])
             if len(cells) <= max(name_idx, status_idx):
                 continue
-            name = cells[name_idx].get_text(" ", strip=True)
+            name_cell = cells[name_idx]
+            link = name_cell.find("a", href=re.compile(r"/user/view\.php"))
+            if link:
+                name = link.get_text(" ", strip=True)
+            else:
+                for sp in name_cell.select(".userinitials"):
+                    sp.extract()   # drop the avatar initials badge
+                name = name_cell.get_text(" ", strip=True)
             status = cells[status_idx].get_text(" ", strip=True)
-            if not name or name == cells[name_idx].name:  # skip header row
+            if not name:
                 continue
-            # ignore obvious header repetition
             if "שם" in name or "name" in name.lower():
                 continue
             rows[name] = classify(status)
@@ -266,6 +282,13 @@ def main():
         w.writerow(headers)
         w.writerows(rows)
     print(f"\nWrote {args.out}  ({len(rows)} students x {len(cols)} assignments)")
+
+    if UNKNOWN_STATUSES:
+        print("\nNOTE - status labels I didn't recognize (counted as NOT "
+              "submitted; tell Claude if any of these actually mean submitted):",
+              file=sys.stderr)
+        for s in sorted(UNKNOWN_STATUSES):
+            print(f"  - {s!r}", file=sys.stderr)
 
 
 if __name__ == "__main__":
