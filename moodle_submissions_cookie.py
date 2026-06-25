@@ -39,9 +39,10 @@ STEP 2 - run
     python moodle_submissions_cookie.py --list
 
     # full matrix
-    python moodle_submissions_cookie.py --out submissions.csv
+    python moodle_submissions_cookie.py --course-id 10147
 
-Defaults: --url https://moodle4.michlala.edu  --course-id 10147
+Defaults: --url https://moodle4.michlala.edu
+Output file defaults to submissions_<course-id>.csv
 
 If --list finds zero assignments, your "exercises" may be quizzes
 (mod_quiz) rather than assignments -- tell me and it's a small change.
@@ -221,13 +222,15 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", default="https://moodle4.michlala.edu")
-    p.add_argument("--course-id", default="10147")
-    p.add_argument("--out", default="submissions.csv")
+    p.add_argument("--course-id", required=True)
+    p.add_argument("--out", default=None)
     p.add_argument("--list", action="store_true",
                    help="Only list discovered assignments, then exit")
     p.add_argument("--raw-status", action="store_true",
                    help="Write the status label in each cell instead of just a tick")
     args = p.parse_args()
+    if args.out is None:
+        args.out = f"submissions_{args.course_id}.csv"
 
     cookie = os.environ.get("MOODLE_COOKIE")
     if not cookie:
