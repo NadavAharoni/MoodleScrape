@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-moodle_submissions_cookie.py
-============================
+moodle_submissions.py
+=====================
 
 Build a student x assignment "who handed in what" matrix for a Moodle
 course by reusing your *already-logged-in browser session* (one cookie
@@ -17,15 +17,26 @@ A cell is filled only when the status means "submitted for grading".
 "לא הוגש" / "אין הגשה" (no submission) and "טיוטה" (draft) count as missing.
 
 --------------------------------------------------------------------
-STEP 1 - grab your session cookie header (HttpOnly, so DevTools, not JS)
+STEP 1 - sign in to Moodle
 --------------------------------------------------------------------
-In the Chrome window where Moodle is open:
-  F12 -> Network tab -> click any request to moodle4.michlala.edu ->
-  Request Headers -> copy the whole value of the `cookie:` header
-  (it contains MoodleSession...=...).
+You can use either:
+  1) your Moodle username/password (recommended), or
+  2) a pre-existing Moodle cookie header from a browser session.
 
-Put it in an env var so it stays out of your shell history (Git Bash):
+Examples:
+    python moodle_submissions.py --username YOUR_USER --password YOUR_PASS --course-id 10147
+    python moodle_submissions.py --cookie "MoodleSession=...; othercookie=..." --course-id 10147
+
+If you prefer the old cookie flow, you can also set an env var so it stays
+out of your shell history (Git Bash):
     export MOODLE_COOKIE='paste the whole cookie header here'
+
+To grab the cookie header in Chrome/Edge:
+  1. Open Moodle in your browser while logged in.
+  2. Press F12 -> Network.
+  3. Click any request to moodle4.michlala.edu.
+  4. In Request Headers, copy the entire value of the `cookie:` header.
+     It contains MoodleSession...=...
 
 This cookie is as powerful as your password and it expires/rotates, so
 don't share it; just re-grab it if the script says you're logged out.
@@ -36,10 +47,10 @@ STEP 2 - run
     pip install requests beautifulsoup4
 
     # sanity check: what assignments did it find?
-    python moodle_submissions_cookie.py --list
+    python moodle_submissions.py --list --username YOUR_USER --password YOUR_PASS
 
     # full matrix
-    python moodle_submissions_cookie.py --course-id 10147
+    python moodle_submissions.py --course-id 10147 --username YOUR_USER --password YOUR_PASS
 
 Defaults: --url https://moodle4.michlala.edu
 Output file defaults to submissions_<course-id>.csv
@@ -66,18 +77,44 @@ except ImportError:
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) submission-matrix-script"
 
 
-def make_session(cookie_header):
+def make_session(cookie_header=None):
     s = requests.Session()
-    s.headers.update({"User-Agent": UA, "Cookie": cookie_header})
+    s.headers.update({"User-Agent": UA})
+    if cookie_header:
+        s.headers.update({"Cookie": cookie_header})
     return s
+
+
+def login(session, base, username, password):
+    login_url = f"{base}/login/index.php"
+    r = session.get(login_url, timeout=60)
+    r.raise_for_status()
+
+    soup = BeautifulSoup(r.text, "html.parser")
+    token_input = soup.find("input", {"name": "logintoken"})
+    if not token_input:
+        raise RuntimeError("Could not find logintoken — login page structure unexpected")
+
+    payload = {
+        "username": username,
+        "password": password,
+        "logintoken": token_input.get("value", ""),
+    }
+
+    r = session.post(login_url, data=payload, allow_redirects=True, timeout=60)
+    r.raise_for_status()
+
+    if "loginerrors" in r.text.lower() or "/login/" in r.url or 'name="username"' in r.text:
+        raise RuntimeError("Login failed: invalid credentials")
+
+    print("Logged in to Moodle")
 
 
 def get(session, url):
     r = session.get(url, timeout=60, allow_redirects=True)
     r.raise_for_status()
     if "/login/" in r.url or 'name="username"' in r.text:
-        sys.exit("Got bounced to the login page -> your MOODLE_COOKIE is "
-                 "missing/expired. Re-grab the cookie header and try again.")
+        sys.exit("Got bounced to the login page -> authentication failed or your session expired.")
     return r.text
 
 
@@ -224,6 +261,12 @@ def main():
     p.add_argument("--url", default="https://moodle4.michlala.edu")
     p.add_argument("--course-id", required=True)
     p.add_argument("--out", default=None)
+    p.add_argument("--username", default=None,
+                   help="Moodle username. Also accepts MOODLE_USERNAME env var.")
+    p.add_argument("--password", default=None,
+                   help="Moodle password. Also accepts MOODLE_PASSWORD env var.")
+    p.add_argument("--cookie", default=None,
+                   help="Moodle cookie header string. Also accepts MOODLE_COOKIE env var.")
     p.add_argument("--list", action="store_true",
                    help="Only list discovered assignments, then exit")
     p.add_argument("--raw-status", action="store_true",
@@ -232,12 +275,20 @@ def main():
     if args.out is None:
         args.out = f"submissions_{args.course_id}.csv"
 
-    cookie = os.environ.get("MOODLE_COOKIE")
-    if not cookie:
-        sys.exit("Set MOODLE_COOKIE first (see the header of this file).")
+    args.username = args.username or os.environ.get("MOODLE_USERNAME")
+    args.password = args.password or os.environ.get("MOODLE_PASSWORD")
+    args.cookie = args.cookie or os.environ.get("MOODLE_COOKIE")
 
     base = args.url.rstrip("/")
-    session = make_session(cookie)
+    if args.cookie:
+        session = make_session(args.cookie)
+    elif args.username and args.password:
+        session = make_session()
+        login(session, base, args.username, args.password)
+    elif args.username or args.password:
+        sys.exit("Provide both --username and --password together, or use --cookie.")
+    else:
+        sys.exit("Provide --username/--password, --cookie, or set MOODLE_COOKIE first (see the header of this file).")
 
     assignments = discover_assignments(session, base, args.course_id)
     if not assignments:
