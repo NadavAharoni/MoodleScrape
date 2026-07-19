@@ -53,7 +53,7 @@ STEP 2 - run
     python moodle_submissions.py --course-id 10147 --username YOUR_USER --password YOUR_PASS
 
 Defaults: --url https://moodle4.michlala.edu
-Output file defaults to submissions_<course-id>.csv
+Output file defaults to submissions_<course-number-or-course-id>.csv
 
 If --list finds zero assignments, your "exercises" may be quizzes
 (mod_quiz) rather than assignments -- tell me and it's a small change.
@@ -121,8 +121,20 @@ def get(session, url):
 # ---------------------------------------------------------------------------
 # Discovery: find assignment activities on the course page
 # ---------------------------------------------------------------------------
-def discover_assignments(session, base, course_id):
-    html = get(session, f"{base}/course/view.php?id={course_id}")
+def find_course_number(html):
+    """Return a dotted course code from the course page if one is visible."""
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(" ", strip=True)
+    matches = re.findall(r"\b\d+(?:\.\d+)+\b", text)
+    for value in matches:
+        if value.count(".") >= 2:
+            return value
+    return matches[0] if matches else None
+
+
+def discover_assignments(session, base, course_id, html=None):
+    if html is None:
+        html = get(session, f"{base}/course/view.php?id={course_id}")
     soup = BeautifulSoup(html, "html.parser")
     found = {}  # cmid -> name
     for a in soup.select('a[href*="/mod/assign/view.php"]'):
@@ -272,8 +284,6 @@ def main():
     p.add_argument("--raw-status", action="store_true",
                    help="Write the status label in each cell instead of just a tick")
     args = p.parse_args()
-    if args.out is None:
-        args.out = f"submissions_{args.course_id}.csv"
 
     args.username = args.username or os.environ.get("MOODLE_USERNAME")
     args.password = args.password or os.environ.get("MOODLE_PASSWORD")
@@ -290,7 +300,13 @@ def main():
     else:
         sys.exit("Provide --username/--password, --cookie, or set MOODLE_COOKIE first (see the header of this file).")
 
-    assignments = discover_assignments(session, base, args.course_id)
+    course_page_html = get(session, f"{base}/course/view.php?id={args.course_id}")
+    course_number = find_course_number(course_page_html)
+    if args.out is None:
+        course_label = course_number or args.course_id
+        args.out = f"submissions_{course_label}.csv"
+
+    assignments = discover_assignments(session, base, args.course_id, html=course_page_html)
     if not assignments:
         sys.exit("No assignment (mod_assign) activities found on the course "
                  "page. Your exercises may be quizzes instead -- tell Claude.")
