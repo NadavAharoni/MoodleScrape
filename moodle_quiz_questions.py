@@ -21,6 +21,7 @@ MoodleScrape/.env (same as moodle_snapshot.py).
 """
 
 import argparse
+import html
 import json
 import os
 import re
@@ -102,8 +103,17 @@ def load_local(folder):
     return out
 
 
+def markup(html_text):
+    """HTML with entities decoded and whitespace collapsed, to compare formatting."""
+    return re.sub(r"\s+", " ", html.unescape(html_text or "")).strip()
+
+
 def differences(live, local):
     diffs = []
+    same_html = (markup(live["text"]) == markup(local["text"])
+                 and markup(live["feedback"]) == markup(local["feedback"])
+                 and sorted(markup(a["text"]) for a in live["answers"])
+                 == sorted(markup(a["text"]) for a in local["answers"]))
     if visible(live["text"]) != visible(local["text"]):
         diffs.append("question text")
     if visible(live["feedback"]) != visible(local["feedback"]):
@@ -114,6 +124,8 @@ def differences(live, local):
         diffs.append("answers")
     elif la != lo:
         diffs.append("which answer is correct")
+    if not diffs and not same_html:
+        diffs.append("formatting only (same visible text, different HTML)")
     return diffs
 
 
