@@ -1,0 +1,115 @@
+# MoodleScrape
+
+Command-line scripts for a teacher's courses in the Michlala Moodle
+(`https://moodle4.michlala.edu`). They log in with a normal username and password
+and read the same pages a teacher sees in the browser; no Moodle API token is needed.
+
+| I want to... | Script | Changes Moodle? |
+|---|---|---|
+| list lesson recordings, or move / rename / show one | `moodle_recordings.py` | only with `--apply` |
+| get an overview of a whole course (grades, submissions, attendance) | `moodle_snapshot.py` | no |
+| list quiz questions, or compare them with local XML files | `moodle_quiz_questions.py` | no |
+| get a table of who submitted which assignment | `get_submissions.sh` / `moodle_submissions.py` | no |
+| download the recordings as MP4 files | `moodle_media_map.py` | no |
+
+`moodle_recordings.py` is the only script that can change anything in Moodle.
+
+## Setup
+
+- Python 3.9 or later, and `pip install requests beautifulsoup4`.
+- A file named `.env` next to the scripts (gitignored; never commit or print it):
+
+  ```
+  MOODLE_USERNAME=...
+  MOODLE_PASSWORD=...
+  MOODLE_COURSE_ID=...    # optional, used only by get_submissions.sh
+  ```
+
+  `moodle_media_map.py` does not read `.env`.
+- To find a course id: `python moodle_recordings.py --list-courses`.
+- `moodle_snapshot.py` and `moodle_quiz_questions.py` are run from a course's own
+  repo, which holds a `moodle-course.json`:
+
+  ```json
+  { "course_id": "12345", "student_data_dir": "C:\\...\\a folder outside the repo" }
+  ```
+
+All scripts except `moodle_media_map.py` explain themselves at the top of the file.
+The full list of options is in `--help`.
+
+## moodle_recordings.py
+
+When a Zoom lesson is recorded, the college's "Zoodle" integration adds it to the
+course by itself: a *page* activity named `Zoodle: <meeting> (15/12/2026 16:15)`,
+hidden, in section 0 (מבוא). It then has to be moved to its section and shown.
+A lesson recorded in several parts gives several activities, often with the same
+name and not always in the right order on the page.
+
+```
+python moodle_recordings.py --course ID              # sections and recordings
+python moodle_recordings.py --course ID --hidden     # only the hidden recordings
+python moodle_recordings.py --course ID --item CMID CMID --to 9 --show           # dry run
+python moodle_recordings.py --course ID --item CMID CMID --to 9 --show --apply   # do it
+```
+
+- The listing gives each recording's cmid, date, length, part number (by the time the
+  file was created), visibility and section, and the section that has the lesson's
+  date in its name, if there is one.
+- `--item` takes cmids and can be combined with `--to N` (section number), `--name`
+  (one per item), and `--show` or `--hide`. `--before CMID` and `--end` choose an exact
+  place; by default a recording goes after the recordings already in the section, or to
+  its top.
+- It refuses to touch anything that is not a lesson recording.
+- After each change it reads the course page again and compares the whole course with
+  what was expected. It stops at the first difference.
+- At the end it prints the commands that undo what it did.
+
+`--show` makes the recording visible to students. When an assistant runs this script
+for Nadav: show him the dry run first, and use `--apply` only after he says yes to
+those specific recordings.
+
+## moodle_snapshot.py
+
+Run from the course repo. Writes two kinds of output:
+
+- `moodle-snapshot.md` in the current folder: course structure and totals only, with no
+  student names or emails, so it can be committed to a private repo.
+- `moodle-students.json` and `moodle-students.csv` in `student_data_dir`: statuses, grades
+  and attendance for each student. The script refuses to write them inside the repo.
+
+`--aggregates-only` skips the per-student files. `--dump FOLDER` saves the raw pages,
+for fixing the parsers when Moodle's layout changes; they contain names, so the folder
+must be outside the repo.
+
+Its login (`Moodle`), course-page parser (`parse_course`) and `.env` loader are reused
+by `moodle_quiz_questions.py` and `moodle_recordings.py`.
+
+## moodle_quiz_questions.py
+
+Run from the course repo. Prints every quiz's questions in order, with the correct
+answers marked. `--compare FOLDER` matches them by name with the Moodle-XML files in that
+folder and reports differences. `--out FILE` also saves the listing.
+
+## get_submissions.sh and moodle_submissions.py
+
+`moodle_submissions.py` writes a student x assignment table to
+`submissions_<course number>.csv`. `get_submissions.sh` is the easy way to run it: it
+takes the credentials from `.env` and runs in Git Bash.
+
+```
+./get_submissions.sh                  # course id from .env
+./get_submissions.sh COURSE_ID --list # only list the assignments found
+```
+
+The CSV has student names, is written to this folder by default, and is **not**
+gitignored: do not commit it.
+
+## moodle_media_map.py
+
+The oldest script. Finds the recordings in a course, writes `course_map.json` with
+their MP4 addresses, and with `--download [N]` downloads them (at most N new files)
+into a folder for each section. The username and password are given on the command line:
+
+```
+python moodle_media_map.py --course-url URL --username U --password P --output-dir FOLDER [--download [N]]
+```
