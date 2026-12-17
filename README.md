@@ -101,8 +101,8 @@ takes the credentials from `.env` and runs in Git Bash.
 ./get_submissions.sh COURSE_ID --list # only list the assignments found
 ```
 
-The CSV has student names, is written to this folder by default, and is **not**
-gitignored: do not commit it.
+The CSV has student names. It is written to this folder by default and is gitignored
+under its default name; with `--out`, choose a place outside the repo.
 
 ## moodle_media_map.py
 

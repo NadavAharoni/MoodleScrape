@@ -1,2 +1,6 @@
 private/*
 .env
+
+# Output of moodle_submissions.py: contains student names
+submissions_*.csv
+debug_grading_page.html
