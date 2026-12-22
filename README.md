@@ -7,12 +7,14 @@ and read the same pages a teacher sees in the browser; no Moodle API token is ne
 | I want to... | Script | Changes Moodle? |
 |---|---|---|
 | list lesson recordings, or move / rename / show one | `moodle_recordings.py` | only with `--apply` |
+| find a student's quizzes, or give her more time or attempts | `moodle_quiz_tools.py` | only `extend --apply` |
 | get an overview of a whole course (grades, submissions, attendance) | `moodle_snapshot.py` | no |
 | list quiz questions, or compare them with local XML files | `moodle_quiz_questions.py` | no |
 | get a table of who submitted which assignment | `get_submissions.sh` / `moodle_submissions.py` | no |
 | download the recordings as MP4 files | `moodle_media_map.py` | no |
 
-`moodle_recordings.py` is the only script that can change anything in Moodle.
+Only `moodle_recordings.py` and `moodle_quiz_tools.py` can change anything in Moodle, and only with
+`--apply`.
 
 ## Setup
 
@@ -82,13 +84,42 @@ for fixing the parsers when Moodle's layout changes; they contain names, so the 
 must be outside the repo.
 
 Its login (`Moodle`), course-page parser (`parse_course`) and `.env` loader are reused
-by `moodle_quiz_questions.py` and `moodle_recordings.py`.
+by `moodle_quiz_questions.py` and `moodle_recordings.py`; `moodle_quiz_tools.py` reuses the login
+and the `.env` loader.
 
 ## moodle_quiz_questions.py
 
 Run from the course repo. Prints every quiz's questions in order, with the correct
 answers marked. `--compare FOLDER` matches them by name with the Moodle-XML files in that
 folder and reports differences. `--out FILE` also saves the listing.
+
+## moodle_quiz_tools.py
+
+`find` looks for a student by name in this year's courses that you teach, and lists the
+quizzes of each course where she is enrolled, with their cmids and dates:
+
+```
+python moodle_quiz_tools.py find "STUDENT NAME" [--quiz "QUIZ NAME"] [--course-id ID]
+```
+
+`extend` gives one student her own close time, time limit (in minutes) or number of
+attempts in one quiz. Take the cmid and the user id from `find`; give at least one of the
+three options:
+
+```
+python moodle_quiz_tools.py extend --cmid CMID --user-id ID --close "2026-12-27 23:55"           # dry run
+python moodle_quiz_tools.py extend --cmid CMID --user-id ID --close "2026-12-27 23:55" --apply   # do it
+python moodle_quiz_tools.py extend --cmid CMID --user-id ID --time-limit 30 --attempts 2         # dry run
+```
+
+- It fills in Moodle's own "user override" form, so other students are not affected. The
+  change appears under "Overrides" in the quiz and can be deleted there.
+- `find` prints student names on the screen; nothing is written to disk.
+- "This year" is the ending `פז` of the course title, written in `my_courses`: update it
+  every year, or use `--course-id`.
+
+When an assistant runs `extend` for Nadav: the same rule as above, dry run first, and
+`--apply` only after he says yes.
 
 ## get_submissions.sh and moodle_submissions.py
 
