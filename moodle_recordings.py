@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 moodle_recordings.py - list the lesson recordings of a Moodle course and its
-sections; move a recording to its section, rename it, and show it to students.
+sections; move a recording to its section, rename it, give it a description shown on
+the course page, and show it to students.
 
 Listing is read-only. With --item it prints what would change (a dry run);
 only --apply changes anything in Moodle.
@@ -25,17 +26,27 @@ Usage:
     python moodle_recordings.py --course 14079 --item 330300 330301 --name "Part A" "Part B"
     python moodle_recordings.py --course 14079 --item 330300 --hide
 
+    # description (shown under the recording on the course page); several lines are
+    # several paragraphs. One text or file per --item, in the same order.
+    python moodle_recordings.py --course 14079 --item 330300 --describe "Part A: heaps"
+    python moodle_recordings.py --course 14079 --item 330300 330301 --describe-file a.txt b.txt --apply
+    python moodle_recordings.py --course 14079 --item 330300 --describe ""       # remove the description
+
 --item takes cmids from the listing, and only recordings are accepted. --to is a
 section number: the recording goes after the recordings already in that section,
 or to its top if there are none (--before CMID or --end choose another place).
-For each item the order is: move, rename, show. After every change the course page
+For each item the order is: move, rename, show, describe. After every change the course page
 is read again and the WHOLE course (order, names, visibility) is compared with
 what was expected; the script stops at the first difference. The commands that
 undo what was done are printed at the end, in the order to run them.
 
 The changes use the same calls as the course page in edit mode
 (core_courseformat_update_course, core_update_inplace_editable), so the other
-settings of the activity are never sent.
+settings of the activity are never sent. The one exception is the description: it
+is only in the activity's settings form, so the script reads that form, changes the
+description and "show description on the course page", and sends the form back as
+the browser would. It then reads the form again and stops if any other field
+differs. An activity that already has a description is skipped unless --overwrite.
 
 Columns: "part" is the order within one lesson, by the time each file was created
 on the Zoodle server (not by the order on the course page). "fits" is a section
@@ -47,6 +58,7 @@ MoodleScrape/.env (same as moodle_snapshot.py).
 
 import argparse
 import copy
+import html
 import json
 import os
 import re
@@ -219,6 +231,8 @@ def after_step(state, cmid, step):
         state[target].insert(locate(state, before)[1] if before else len(state[target]), act)
     elif kind == "name":
         state[i][j]["name"] = step[1]
+    elif kind == "describe":
+        pass  # the description is not part of the course state
     else:
         state[i][j]["hidden"] = kind == "hide"
     return state
@@ -260,6 +274,9 @@ def ajax(moodle, sesskey, method, args):
 
 def send_step(moodle, sesskey, course_id, sections, cmid, step):
     kind = step[0]
+    if kind == "describe":
+        set_description(moodle, cmid, step[1])
+        return
     if kind == "name":
         ajax(moodle, sesskey, "core_update_inplace_editable",
              {"component": "core_course", "itemtype": "activityname", "itemid": cmid, "value": step[1]})
@@ -271,7 +288,7 @@ def send_step(moodle, sesskey, course_id, sections, cmid, step):
     ajax(moodle, sesskey, "core_courseformat_update_course", args)
 
 
-def plan_steps(state, cmid, args, target, name, rec_cmids):
+def plan_steps(state, cmid, args, target, name, rec_cmids, description=None, old_description="", overwrite=False):
     """The steps this item still needs; empty if it is already as asked."""
     i, j = locate(state, cmid)
     act = state[i][j]
@@ -292,7 +309,85 @@ def plan_steps(state, cmid, args, target, name, rec_cmids):
         steps.append(("show",))
     if args.hide and not act["hidden"]:
         steps.append(("hide",))
+    if description is not None and description != old_description:
+        if old_description and not overwrite:
+            print("    has a description already; use --overwrite to replace it")
+        else:
+            steps.append(("describe", description, old_description))
     return steps
+
+
+def text_to_html(text):
+    """Plain text -> HTML: one <p> per non-empty line. Empty text -> '' (no description)."""
+    lines = [" ".join(l.split()) for l in text.splitlines()]
+    return "\n".join(f"<p>{html.escape(l, quote=False)}</p>" for l in lines if l)
+
+
+def html_to_text(markup):
+    """The reverse, for text this script wrote (used to print the undo command)."""
+    markup = re.sub(r"</p>\s*", "\n", markup)
+    return html.unescape(re.sub(r"<[^>]+>", "", markup)).strip()
+
+
+def edit_form(moodle, cmid):
+    """(fields, url) of the activity's settings form: the fields as the browser would send them."""
+    soup = moodle.soup(f"/course/modedit.php?update={cmid}", f"edit_{cmid}")
+    forms = [f for f in soup.find_all("form") if (f.get("action") or "").endswith("modedit.php")]
+    if len(forms) != 1:
+        raise ChangeError(f"cmid {cmid}: the settings form was not found.")
+    fields = []
+    for e in forms[0].select("input,select,textarea"):
+        name = e.get("name")
+        if not name or e.get("type") in ("submit", "button", "image", "file"):
+            continue
+        if e.name == "select":
+            chosen = e.select("option[selected]") or ([] if e.has_attr("multiple") else e.select("option")[:1])
+            fields += [(name, o.get("value", "")) for o in chosen]
+        elif e.name == "textarea":
+            fields.append((name, e.get_text()))
+        elif e.get("type") in ("checkbox", "radio"):
+            if e.has_attr("checked"):
+                fields.append((name, e.get("value", "1")))
+        else:
+            fields.append((name, e.get("value", "")))
+    button = forms[0].select_one('input[name="submitbutton"]')
+    return fields, (button.get("value") if button else "Save and return to course")
+
+
+def current_description(moodle, cmid):
+    fields = dict(edit_form(moodle, cmid)[0])
+    return fields.get("introeditor[text]", "").strip()
+
+
+def set_description(moodle, cmid, new_html):
+    """Send the settings form with a new description. Raises if any other field changed."""
+    before, button = edit_form(moodle, cmid)
+    sent = []
+    for name, value in before:
+        if name == "introeditor[text]":
+            value = new_html
+        if name == "showdescription":
+            continue  # the hidden 0 and the checkbox 1 are re-added below
+        sent.append((name, value))
+    sent.append(("showdescription", "0"))
+    if new_html:
+        sent.append(("showdescription", "1"))
+    sent.append(("submitbutton", button))
+    try:
+        moodle.session.post(f"{snap.BASE_URL}/course/modedit.php", data=sent, timeout=60)
+    except requests.RequestException as e:
+        raise ChangeError(f"description: no valid reply ({type(e).__name__}). It may or may not have been done.") from None
+    after = dict(edit_form(moodle, cmid)[0])
+    expected = dict(before)
+    expected["introeditor[text]"] = new_html
+    expected["showdescription"] = "1" if new_html else "0"
+    ignore = {"sesskey", "introeditor[itemid]", "page[itemid]", "revision"}
+    bad = [k for k in sorted((expected.keys() | after.keys()) - ignore)
+           if k != "introeditor[text]" and expected.get(k) != after.get(k)]
+    if after.get("introeditor[text]", "").strip().replace("\r\n", "\n") != new_html:
+        bad.append("introeditor[text]")
+    if bad:
+        raise ChangeError("the settings are not as expected after saving: " + ", ".join(bad))
 
 
 def describe(state, sections, cmid, step):
@@ -307,6 +402,9 @@ def describe(state, sections, cmid, step):
         else:
             place = "at the end"
         return f"move    section {label[0]} -> section {label[1]}, {place}"
+    if kind == "describe":
+        return "describe " + (f"\"{html_to_text(step[1])}\"" if step[1] else "(remove the description)") \
+            + (f"  [replaces: \"{html_to_text(step[2])}\"]" if step[2] else "")
     if kind == "name":
         return f"rename  \"{state[i][j]['name']}\" -> \"{step[1]}\""
     return "show    hidden -> VISIBLE TO STUDENTS" if kind == "show" else "hide    visible -> hidden from students"
@@ -320,6 +418,9 @@ def undo_flags(state, sections, cmid, step):
         if j + 1 < len(state[i]):
             return f"--before {state[i][j + 1]['cmid']}"
         return f"--to {sections[i]['number']} --end"
+    if kind == "describe":
+        old = html_to_text(step[2])
+        return "--overwrite --describe '" + old.replace("'", "''") + "'"
     if kind == "name":
         return "--name '" + state[i][j]["name"].replace("'", "''") + "'"
     return "--hide" if kind == "show" else "--show"
@@ -348,6 +449,7 @@ def change(moodle, course_id, sections, args):
         if cmid not in rec_cmids:
             raise ChangeError(f"cmid {cmid} is not a lesson recording; this script changes only recordings.")
     names = dict(zip(args.item, args.name or []))
+    texts = dict(zip(args.item, args.describe_html or []))
     items = [r for r in recs if r["cmid"] in args.item]  # in lesson order, whatever order was typed
     if target is not None and sections[target]["hidden"]:
         print(f"Note: section {sections[target]['number']} itself is hidden from students.\n")
@@ -364,7 +466,9 @@ def change(moodle, course_id, sections, args):
         for r in items:
             cmid = r["cmid"]
             print(f"cmid {cmid}  {r['day'] or '?'} {r['start']}  {clock(r['seconds'])}  {r['name']}")
-            steps = plan_steps(state, cmid, args, target, names.get(cmid), rec_cmids)
+            old = current_description(moodle, cmid) if cmid in texts else ""
+            steps = plan_steps(state, cmid, args, target, names.get(cmid), rec_cmids,
+                               texts.get(cmid), old, args.overwrite)
             if not steps:
                 print("    nothing to change")
             for step in steps:
@@ -436,12 +540,29 @@ def main():
     v = g.add_mutually_exclusive_group()
     v.add_argument("--show", action="store_true", help="make visible to students")
     v.add_argument("--hide", action="store_true", help="hide from students")
+    g.add_argument("--describe", nargs="+", metavar="TEXT", help="descriptions, one per --item (lines = paragraphs; \"\" removes it)")
+    g.add_argument("--describe-file", nargs="+", metavar="FILE", help="UTF-8 text files with the descriptions, one per --item")
+    g.add_argument("--overwrite", action="store_true", help="replace a description that is already there")
     g.add_argument("--apply", action="store_true", help="really make the changes in Moodle")
     args = p.parse_args()
 
-    wants = args.to is not None or args.before or args.name or args.show or args.hide
+    if args.describe and args.describe_file:
+        p.error("use --describe or --describe-file, not both")
+    args.describe_html = None
+    if args.describe_file:
+        try:
+            args.describe = [Path(f).read_text(encoding="utf-8-sig") for f in args.describe_file]
+        except OSError as e:
+            p.error(f"cannot read {e.filename}: {e.strerror}")
+    if args.describe is not None:
+        if len(args.describe) != len(args.item or []):
+            p.error("give exactly one --describe / --describe-file for each --item")
+        args.describe = [d.replace("\\n", "\n") for d in args.describe]
+        args.describe_html = [text_to_html(d) for d in args.describe]
+
+    wants = args.to is not None or args.before or args.name or args.show or args.hide or args.describe is not None
     if bool(args.item) != bool(wants):
-        p.error("give --item together with at least one of --to, --before, --name, --show, --hide")
+        p.error("give --item together with at least one of --to, --before, --name, --show, --hide, --describe")
     if args.item and len(set(args.item)) != len(args.item):
         p.error("the same --item is given twice")
     if args.end and (args.to is None or args.before):
