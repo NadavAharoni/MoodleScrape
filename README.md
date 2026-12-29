@@ -7,14 +7,15 @@ and read the same pages a teacher sees in the browser; no Moodle API token is ne
 | I want to... | Script | Changes Moodle? |
 |---|---|---|
 | list lesson recordings, or move / rename / show one | `moodle_recordings.py` | only with `--apply` |
+| create an assignment | `moodle_assignments.py` | only with `--apply` |
 | find a student's quizzes, or give her more time or attempts | `moodle_quiz_tools.py` | only `extend --apply` |
 | get an overview of a whole course (grades, submissions, attendance) | `moodle_snapshot.py` | no |
 | list quiz questions, or compare them with local XML files | `moodle_quiz_questions.py` | no |
 | get a table of who submitted which assignment | `get_submissions.sh` / `moodle_submissions.py` | no |
 | download the recordings as MP4 files | `moodle_media_map.py` | no |
 
-Only `moodle_recordings.py` and `moodle_quiz_tools.py` can change anything in Moodle, and only with
-`--apply`.
+Only `moodle_recordings.py`, `moodle_assignments.py` and `moodle_quiz_tools.py` can change anything
+in Moodle, and only with `--apply`.
 
 ## Setup
 
@@ -30,7 +31,7 @@ Only `moodle_recordings.py` and `moodle_quiz_tools.py` can change anything in Mo
   `moodle_media_map.py` does not read `.env`.
 - To find a course id: `python moodle_recordings.py --list-courses`.
 - `moodle_snapshot.py` and `moodle_quiz_questions.py` are run from a course's own
-  repo, which holds a `moodle-course.json`:
+  repo (`moodle_recordings.py` and `moodle_assignments.py` can be too), which holds a `moodle-course.json`:
 
   ```json
   { "course_id": "12345", "student_data_dir": "C:\\...\\a folder outside the repo" }
@@ -69,6 +70,29 @@ python moodle_recordings.py --course ID --item CMID CMID --to 9 --show --apply  
 `--show` makes the recording visible to students. When an assistant runs this script
 for Nadav: show him the dry run first, and use `--apply` only after he says yes to
 those specific recordings.
+
+## moodle_assignments.py
+
+Creates one assignment. `--section` is the section number that `moodle_recordings.py` lists.
+
+```
+python moodle_assignments.py create --course ID --section 10 --name "TITLE" --description "TEXT" --due 2027-01-12           # dry run
+python moodle_assignments.py create --course ID --section 10 --name "TITLE" --description "TEXT" --due 2027-01-12 --apply   # create it
+```
+
+- Dates are `YYYY-MM-DD` or `"YYYY-MM-DD HH:MM"`. `--open` defaults to today at 00:00, `--due` to
+  23:00 on its day. There is a cut-off date only with `--cutoff`.
+- The assignment is **hidden** from students unless `--show` is given.
+- `--description` lines (or `\n`) are paragraphs and web addresses become links;
+  `--description-file` takes a text file, or an `.html` file sent as it is.
+- Students submit files: up to 20, any type, within the course's size limit. Change with
+  `--max-files`, `--max-size MB`, `--types ".py,.ipynb"`, `--online-text` and `--no-files`.
+- All other settings (grade of 100, submission statement, notifications) are those of
+  Moodle's "add assignment" form, which the script fills in and sends.
+- It refuses a title that another assignment already has (unless `--allow-same-name`). After
+  creating, it reads the settings back and compares them. Delete an assignment in Moodle itself.
+
+When an assistant runs this for Nadav: dry run first, and `--apply` only after he says yes.
 
 ## moodle_snapshot.py
 
