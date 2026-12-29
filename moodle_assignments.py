@@ -104,6 +104,24 @@ def options(form, name):
     return {o.get("value", ""): snap.txt(o).replace("\xa0", " ") for o in select.find_all("option")}
 
 
+def check_types(moodle, sesskey, types):
+    """Stop on a file type Moodle does not know (it would refuse the whole form, e.g. for .py)."""
+    method = "core_form_get_filetypes_browser_data"
+    call = [{"index": 0, "methodname": method, "args": {"onlytypes": "", "allowall": False, "current": ""}}]
+    try:
+        reply = moodle.session.post(f"{snap.BASE_URL}/lib/ajax/service.php", params={"sesskey": sesskey, "info": method},
+                                    json=call, timeout=60).json()
+        groups = reply[0]["data"]["groups"]
+        known = {g["key"] for g in groups} | {t["key"] for g in groups for t in g["types"]}
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as e:
+        raise AssignError(f"Could not get Moodle's list of file types ({type(e).__name__}).") from None
+    unknown = [t for t in re.split(r"[\s,;:]+", types)
+               if t and "/" not in t and t not in known and f".{t}" not in known]
+    if unknown:
+        raise AssignError(f"--types: Moodle does not know {', '.join(unknown)}. "
+                          "Leave --types out to accept any file.")
+
+
 def wanted_fields(args, form):
     """{field: value} this tool sets in the form; None means an unticked box (not sent)."""
     want = {"name": args.name,
@@ -206,6 +224,8 @@ def create(moodle, args, course_id):
 
     fields, form, url = add_form(moodle, course_id, args.section)
     want = wanted_fields(args, form)
+    if args.types and not args.no_files:
+        check_types(moodle, dict(fields)["sesskey"], args.types)
     data = merge(fields, want)
     button = form.select_one('input[name="submitbutton2"]')  # "save and return to course"
     data.append(("submitbutton2", button.get("value", "") if button else "Save and return to course"))
@@ -267,7 +287,7 @@ def main():
     c.add_argument("--cutoff", type=lambda t: parse_when(t, "23:00"), help="no submissions after this (default: none)")
     c.add_argument("--max-files", type=int, default=20, metavar="N", help="default: 20")
     c.add_argument("--max-size", type=int, default=0, metavar="MB", help="per file; default 0 = the course's limit")
-    c.add_argument("--types", default="", help='accepted file types, e.g. ".py,.ipynb" (default: any)')
+    c.add_argument("--types", default="", help='accepted file types, e.g. ".txt,.zip" (default: any)')
     c.add_argument("--no-files", action="store_true", help="no file submission (needs --online-text)")
     c.add_argument("--online-text", action="store_true", help="also let students type text")
     c.add_argument("--show", action="store_true", help="visible to students at once (default: hidden)")

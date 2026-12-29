@@ -86,7 +86,9 @@ python moodle_assignments.py create --course ID --section 10 --name "TITLE" --de
 - `--description` lines (or `\n`) are paragraphs and web addresses become links;
   `--description-file` takes a text file, or an `.html` file sent as it is.
 - Students submit files: up to 20, any type, within the course's size limit. Change with
-  `--max-files`, `--max-size MB`, `--types ".py,.ipynb"`, `--online-text` and `--no-files`.
+  `--max-files`, `--max-size MB`, `--types ".txt,.zip"`, `--online-text` and `--no-files`.
+  Moodle accepts only file types it knows, and `.py` and `.ipynb` are not among them; to
+  accept those, leave `--types` out.
 - All other settings (grade of 100, submission statement, notifications) are those of
   Moodle's "add assignment" form, which the script fills in and sends.
 - It refuses a title that another assignment already has (unless `--allow-same-name`). After
