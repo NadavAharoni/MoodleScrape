@@ -9,12 +9,13 @@ and read the same pages a teacher sees in the browser; no Moodle API token is ne
 | list lesson recordings, or move / rename / show one | `moodle_recordings.py` | only with `--apply` |
 | create an assignment | `moodle_assignments.py` | only with `--apply` |
 | find a student's quizzes, or give her more time or attempts | `moodle_quiz_tools.py` | only `extend --apply` |
+| see or fix one student's attendance in a lesson, or enter approved absences | `moodle_attendance.py` | only `set` / `approved --apply` |
 | get an overview of a whole course (grades, submissions, attendance) | `moodle_snapshot.py` | no |
 | list quiz questions, or compare them with local XML files | `moodle_quiz_questions.py` | no |
 | get a table of who submitted which assignment | `get_submissions.sh` / `moodle_submissions.py` | no |
 | download the recordings as MP4 files | `moodle_media_map.py` | no |
 
-Only `moodle_recordings.py`, `moodle_assignments.py` and `moodle_quiz_tools.py` can change anything
+Only `moodle_recordings.py`, `moodle_assignments.py`, `moodle_quiz_tools.py` and `moodle_attendance.py` can change anything
 in Moodle, and only with `--apply`.
 
 ## Setup
@@ -111,7 +112,7 @@ must be outside the repo.
 
 Its login (`Moodle`), course-page parser (`parse_course`) and `.env` loader are reused
 by `moodle_quiz_questions.py` and `moodle_recordings.py`; `moodle_quiz_tools.py` reuses the login
-and the `.env` loader.
+and the `.env` loader, and `moodle_attendance.py` also the course-page parser.
 
 ## moodle_quiz_questions.py
 
@@ -145,6 +146,47 @@ python moodle_quiz_tools.py extend --cmid CMID --user-id ID --time-limit 30 --at
   every year, or use `--course-id`.
 
 When an assistant runs `extend` for Nadav: the same rule as above, dry run first, and
+`--apply` only after he says yes.
+
+## moodle_attendance.py
+
+`find` looks for a student by name in this year's courses that have an attendance activity. With
+`--date` it also lists that day's sessions and what is recorded for her in each:
+
+```
+python moodle_attendance.py find "STUDENT NAME" [--date 27/12] [--course-id ID]
+```
+
+`set` changes her status in one or more sessions. Take the cmid, user id and session ids from
+`find`:
+
+```
+python moodle_attendance.py set --cmid CMID --user-id ID --session SID [SID ...] --status מ           # dry run
+python moodle_attendance.py set --cmid CMID --user-id ID --session SID [SID ...] --status מ --apply   # do it
+```
+
+- `--status` is the letter or full name that Moodle shows. Their meaning and points differ between
+  courses, and the dry run lists them. The existing remark is kept unless `--remark` is given.
+- It submits Moodle's "take attendance" form with this student's fields only, so the others are not
+  sent. After saving it reads the session again and stops if any other student differs.
+- Saving records the whole session as taken by you, now.
+
+`approved` enters the approvals collected in a course folder's `נוכחות מאושרת.xlsx` (needs
+`pip install openpyxl`; columns שם, תאריך, סיבה, מקור, הוזן במודל):
+
+```
+python moodle_attendance.py approved "PATH\נוכחות מאושרת.xlsx"           # dry run
+python moodle_attendance.py approved "PATH\נוכחות מאושרת.xlsx" --apply   # do it, then mark the rows כן
+```
+
+- It takes the rows not marked כן and every session of that date. The course is found by the course
+  number in the folder name (or `--course-id`).
+- `--only NAME` takes one row, for example `--only "NAME" --status א` for a late arrival. With it,
+  `--user-id ID` picks the student when the name in the file differs from the one in Moodle.
+- Only a student who is not recorded or absent (ח) is changed, to מ (`--status`). נ and מ already
+  count and are left. Any other status is left for you to decide, and the row stays unmarked.
+
+When an assistant runs `set` or `approved` for Nadav: the same rule as above, dry run first, and
 `--apply` only after he says yes.
 
 ## get_submissions.sh and moodle_submissions.py
